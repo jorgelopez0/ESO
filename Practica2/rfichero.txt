@@ -1,0 +1,516 @@
+En la defensa de tu práctica, es probable que te pidan que extiendas la funcionalidad del shell para soportar más características comunes en shells modernos, como tuberías (|), redirección de entrada (<), y otras funcionalidades avanzadas. A continuación, te propongo algunas modificaciones que podrían pedirte realizar durante la defensa, junto con una breve explicación de cómo podrías implementarlas:
+1. Implementar Tuberías (|):
+
+    Descripción: Las tuberías permiten que la salida de un comando sea la entrada de otro. Por ejemplo, ls | grep .c lista los archivos y luego filtra solo los que terminan en .c.
+
+    Implementación:
+
+        Debes modificar la función ejecutar_comando_simple para manejar múltiples comandos separados por |.
+
+        Usar pipe() para crear un canal de comunicación entre procesos.
+
+        Redirigir la salida estándar del primer comando a la entrada estándar del segundo comando usando dup2().
+
+        Ejemplo de cómo podrías implementarlo:
+        c
+        Copy
+
+        void ejecutar_tuberias(char *entrada) {
+            char *comandos[MAX_ARGS];
+            int num_comandos = 0;
+            char *token = strtok(entrada, "|");
+            while (token != NULL) {
+                comandos[num_comandos++] = token;
+                token = strtok(NULL, "|");
+            }
+
+            int pipes[num_comandos - 1][2];
+            for (int i = 0; i < num_comandos - 1; i++) {
+                pipe(pipes[i]);
+            }
+
+            for (int i = 0; i < num_comandos; i++) {
+                pid_t pid = fork();
+                if (pid == 0) {
+                    if (i > 0) {
+                        dup2(pipes[i-1][0], 0);
+                        close(pipes[i-1][1]);
+                    }
+                    if (i < num_comandos - 1) {
+                        dup2(pipes[i][1], 1);
+                        close(pipes[i][0]);
+                    }
+                    ejecutar_comando_simple(comandos[i]);
+                    exit(0);
+                } else if (pid < 0) {
+                    fprintf(stderr, "%s", ERROR_MESSAGE);
+                    exit(1);
+                }
+            }
+
+            for (int i = 0; i < num_comandos - 1; i++) {
+                close(pipes[i][0]);
+                close(pipes[i][1]);
+            }
+
+            for (int i = 0; i < num_comandos; i++) {
+                wait(NULL);
+            }
+        }
+
+2. Redirección de Entrada (<):
+
+    Descripción: La redirección de entrada permite que un comando lea desde un archivo en lugar de la entrada estándar. Por ejemplo, sort < input.txt ordena el contenido de input.txt.
+
+    Implementación:
+
+        Debes modificar la función ejecutar_comando_simple para manejar la redirección de entrada.
+
+        Similar a la redirección de salida, pero en lugar de redirigir stdout, rediriges stdin.
+
+        Ejemplo de cómo podrías implementarlo:
+        c
+        Copy
+
+        if (strcmp(args[j], "<") == 0) {
+            char *fs = args[j+1];
+            if (fs == NULL || args[j+2] != NULL) {
+                fprintf(stderr, "%s", ERROR_MESSAGE);
+                return;
+            }
+            FILE *file = fopen(fs, "r");
+            if (file == NULL) {
+                fprintf(stderr, "%s", ERROR_MESSAGE);
+                return;
+            }
+            dup2(fileno(file), 0);
+            fclose(file);
+            args[j] = NULL;
+        }
+
+3. Comandos en Segundo Plano (&):
+
+    Descripción: Los comandos en segundo plano permiten que un comando se ejecute en segundo plano, liberando la terminal para seguir ejecutando otros comandos. Por ejemplo, sleep 10 & ejecuta sleep en segundo plano.
+
+    Implementación:
+
+        Ya tienes una implementación básica de comandos en paralelo con &. Podrías extenderla para que el shell no espere a que los comandos en segundo plano terminen antes de mostrar el prompt nuevamente.
+
+        Ejemplo de cómo podrías implementarlo:
+        c
+        Copy
+
+        if (strchr(entrada, '&') != NULL) {
+            ejecutar_comandos_paralelos(entrada);
+            continue;  // No esperar a que los comandos en segundo plano terminen
+        }
+
+4. Manejo de Variables de Entorno:
+
+    Descripción: Permite al usuario definir y usar variables de entorno dentro del shell. Por ejemplo, export VAR=valor y luego usar echo $VAR.
+
+    Implementación:
+
+        Debes modificar el shell para manejar comandos como export y echo con variables de entorno.
+
+        Usar setenv() y getenv() para manejar las variables de entorno.
+
+        Ejemplo de cómo podrías implementarlo:
+        c
+        Copy
+
+        if (strcmp(args[0], "export") == 0) {
+            if (args[1] == NULL || args[2] != NULL) {
+                fprintf(stderr, "%s", ERROR_MESSAGE);
+            } else {
+                char *var = strtok(args[1], "=");
+                char *valor = strtok(NULL, "=");
+                if (var == NULL || valor == NULL) {
+                    fprintf(stderr, "%s", ERROR_MESSAGE);
+                } else {
+                    setenv(var, valor, 1);
+                }
+            }
+        } else if (strcmp(args[0], "echo") == 0) {
+            if (args[1] != NULL && args[1][0] == '$') {
+                char *var = getenv(args[1] + 1);
+                if (var != NULL) {
+                    printf("%s\n", var);
+                } else {
+                    printf("\n");
+                }
+            } else {
+                for (int i = 1; args[i] != NULL; i++) {
+                    printf("%s ", args[i]);
+                }
+                printf("\n");
+            }
+        }
+
+5. Manejo de Comandos Compuestos (&& y ||):
+
+    Descripción: Los comandos compuestos permiten ejecutar comandos condicionalmente. Por ejemplo, comando1 && comando2 ejecuta comando2 solo si comando1 tiene éxito, mientras que comando1 || comando2 ejecuta comando2 solo si comando1 falla.
+
+    Implementación:
+
+        Debes modificar la función ejecutar_comando_simple para manejar && y ||.
+
+        Ejemplo de cómo podrías implementarlo:
+        c
+        Copy
+
+        if (strcmp(args[j], "&&") == 0) {
+            args[j] = NULL;
+            ejecutar_comando_simple(args);
+            if (WEXITSTATUS(status) != 0) {
+                return;
+            }
+            ejecutar_comando_simple(args + j + 1);
+        } else if (strcmp(args[j], "||") == 0) {
+            args[j] = NULL;
+            ejecutar_comando_simple(args);
+            if (WEXITSTATUS(status) == 0) {
+                return;
+            }
+            ejecutar_comando_simple(args + j + 1);
+        }
+
+6. Manejo de Comillas y Caracteres Especiales:
+
+    Descripción: Permite al usuario usar comillas para agrupar argumentos que contienen espacios o caracteres especiales. Por ejemplo, echo "Hello World".
+
+    Implementación:
+
+        Debes modificar la función eliminar_espacios y el manejo de tokens para respetar las comillas.
+
+        Ejemplo de cómo podrías implementarlo:
+        c
+        Copy
+
+        char *token = strtok(entrada, " ");
+        while (token != NULL) {
+            if (token[0] == '"' || token[0] == '\'') {
+                char *end = strchr(token + 1, token[0]);
+                if (end != NULL) {
+                    *end = '\0';
+                    args[i++] = token + 1;
+                }
+            } else {
+                args[i++] = token;
+            }
+            token = strtok(NULL, " ");
+        }
+
+7. Manejo de Historial de Comandos:
+
+    Descripción: Implementa un historial de comandos que permita al usuario navegar y reutilizar comandos anteriores.
+
+    Implementación:
+
+        Debes mantener una lista de comandos anteriores y permitir al usuario navegar por ellos usando las teclas de flecha.
+
+        Ejemplo de cómo podrías implementarlo:
+        c
+        Copy
+
+        char *historial[MAX_HISTORIAL];
+        int num_comandos_historial = 0;
+
+        void agregar_al_historial(char *comando) {
+            if (num_comandos_historial < MAX_HISTORIAL) {
+                historial[num_comandos_historial++] = strdup(comando);
+            }
+        }
+
+        void mostrar_historial() {
+            for (int i = 0; i < num_comandos_historial; i++) {
+                printf("%d: %s\n", i + 1, historial[i]);
+            }
+        }
+
+8. Manejo de Señales:
+
+    Descripción: Implementa el manejo de señales como SIGINT (Ctrl+C) para interrumpir comandos en ejecución.
+
+    Implementación:
+
+        Debes manejar la señal SIGINT para interrumpir el comando actual.
+
+        Ejemplo de cómo podrías implementarlo:
+        c
+        Copy
+
+        void manejar_sigint(int sig) {
+            printf("\nUVash> ");
+            fflush(stdout);
+        }
+
+        int main() {
+            signal(SIGINT, manejar_sigint);
+            // Resto del código...
+        }
+
+9. Comandos de Ayuda (help):
+
+    Descripción: Implementa un comando help que muestre información sobre los comandos disponibles.
+
+    Implementación:
+
+        Debes agregar un comando help que muestre una lista de comandos y su descripción.
+
+        Ejemplo de cómo podrías implementarlo:
+        c
+        Copy
+
+        if (strcmp(args[0], "help") == 0) {
+            printf("Comandos disponibles:\n");
+            printf("cd <directorio> - Cambia el directorio actual.\n");
+            printf("exit - Sale del shell.\n");
+            printf("help - Muestra esta ayuda.\n");
+            // Agrega más comandos aquí...
+        }
+
+10. Manejo de Comandos Complejos con Paréntesis:
+
+    Descripción: Permite al usuario agrupar comandos con paréntesis para ejecutarlos en un sub-shell. Por ejemplo, (ls; echo "Hola").
+
+    Implementación:
+
+        Debes modificar el shell para manejar comandos agrupados con paréntesis.
+
+        Ejemplo de cómo podrías implementarlo:
+        c
+        Copy
+
+        if (entrada[0] == '(' && entrada[strlen(entrada) - 1] == ')') {
+            entrada[strlen(entrada) - 1] = '\0';
+            ejecutar_comando_simple(entrada + 1);
+        }
+
+Conclusión:
+
+Estas son algunas de las modificaciones que podrían pedirte durante la defensa. Cada una de ellas requiere un entendimiento profundo de cómo funcionan los procesos, las señales, y las redirecciones en sistemas Unix. Asegúrate de entender bien cómo funciona el código actual antes de intentar implementar estas extensiones. ¡Buena suerte en tu defensa!
+
+11. Manejo de Comandos con ; (Secuencia de Comandos):
+
+    Descripción: Permite al usuario ejecutar múltiples comandos en secuencia, separados por ;. Por ejemplo, ls; echo "Hola" ejecuta ls y luego echo "Hola".
+
+    Implementación:
+
+        Debes modificar la función ejecutar_comando_simple para manejar comandos separados por ;.
+
+        Ejemplo de cómo podrías implementarlo:
+        c
+        Copy
+
+        void ejecutar_secuencia_comandos(char *entrada) {
+            char *comandos[MAX_ARGS];
+            int num_comandos = 0;
+            char *token = strtok(entrada, ";");
+            while (token != NULL) {
+                comandos[num_comandos++] = token;
+                token = strtok(NULL, ";");
+            }
+
+            for (int i = 0; i < num_comandos; i++) {
+                ejecutar_comando_simple(comandos[i]);
+            }
+        }
+
+12. Manejo de Comandos con > y >> (Redirección de Salida y Append):
+
+    Descripción: Extiende la redirección de salida para soportar >>, que añade la salida al final del archivo en lugar de sobrescribirlo.
+
+    Implementación:
+
+        Debes modificar la función redirecciona para manejar >>.
+
+        Ejemplo de cómo podrías implementarlo:
+        c
+        Copy
+
+        void redirecciona(char **args, char *fs, int append) {
+            FILE *file;
+            if (append) {
+                file = fopen(fs, "a");
+            } else {
+                file = fopen(fs, "w");
+            }
+            if (file == NULL) {
+                fprintf(stderr, "%s", ERROR_MESSAGE);
+                return;
+            }
+            int fout = fileno(file);
+            if (fout == -1) {
+                fprintf(stderr, "%s", ERROR_MESSAGE);
+                fclose(file);
+                return;
+            }
+            dup2(fout, 1);
+            dup2(fout, 2);
+            fclose(file);
+        }
+
+        // En ejecutar_comando_simple:
+        if (strcmp(args[j], ">>") == 0) {
+            fs = args[j+1];
+            if (j == 0 || args[j-1] == NULL || fs == NULL || args[j+2] != NULL) {
+                fprintf(stderr, "%s", ERROR_MESSAGE);
+                return;
+            }
+            args[j] = NULL;
+            redirecciona(args, fs, 1);
+        }
+
+13. Manejo de Comandos con * (Wildcard Expansion):
+
+    Descripción: Permite al usuario usar * como comodín en comandos como ls *.c para listar todos los archivos con extensión .c.
+
+    Implementación:
+
+        Debes modificar la función ejecutar_comando_simple para expandir * a los nombres de archivo que coincidan.
+
+        Ejemplo de cómo podrías implementarlo:
+        c
+        Copy
+
+        void expandir_wildcard(char *patron, char **args, int *i) {
+            glob_t glob_result;
+            glob(patron, GLOB_NOCHECK, NULL, &glob_result);
+            for (int j = 0; j < glob_result.gl_pathc; j++) {
+                args[(*i)++] = strdup(glob_result.gl_pathv[j]);
+            }
+            globfree(&glob_result);
+        }
+
+        // En ejecutar_comando_simple:
+        for (int j = 0; args[j] != NULL; j++) {
+            if (strchr(args[j], '*') != NULL) {
+                expandir_wildcard(args[j], args, &i);
+                args[j] = NULL;
+            }
+        }
+
+14. Manejo de Comandos con $() (Subshell Execution):
+
+    Descripción: Permite al usuario ejecutar un comando dentro de otro comando usando $(). Por ejemplo, echo $(ls) ejecuta ls y luego pasa su salida como argumento a echo.
+
+    Implementación:
+
+        Debes modificar la función ejecutar_comando_simple para manejar $().
+
+        Ejemplo de cómo podrías implementarlo:
+        c
+        Copy
+
+        void ejecutar_subshell(char *comando, char **args, int *i) {
+            int pipefd[2];
+            pipe(pipefd);
+            pid_t pid = fork();
+            if (pid == 0) {
+                close(pipefd[0]);
+                dup2(pipefd[1], 1);
+                ejecutar_comando_simple(comando);
+                exit(0);
+            } else if (pid > 0) {
+                close(pipefd[1]);
+                char buffer[1024];
+                read(pipefd[0], buffer, sizeof(buffer));
+                close(pipefd[0]);
+                args[(*i)++] = strdup(buffer);
+            } else {
+                fprintf(stderr, "%s", ERROR_MESSAGE);
+            }
+        }
+
+        // En ejecutar_comando_simple:
+        for (int j = 0; args[j] != NULL; j++) {
+            if (args[j][0] == '$' && args[j][1] == '(') {
+                char *comando = strdup(args[j] + 2);
+                comando[strlen(comando) - 1] = '\0';
+                ejecutar_subshell(comando, args, &i);
+                args[j] = NULL;
+                free(comando);
+            }
+        }
+
+15. Manejo de Comandos con ! (Historial de Comandos):
+
+    Descripción: Permite al usuario reutilizar comandos anteriores usando !. Por ejemplo, !1 ejecuta el primer comando en el historial.
+
+    Implementación:
+
+        Debes modificar la función ejecutar_comando_simple para manejar !.
+
+        Ejemplo de cómo podrías implementarlo:
+        c
+        Copy
+
+        void ejecutar_comando_historial(char *entrada, char **historial, int num_comandos_historial) {
+            int indice = atoi(entrada + 1);
+            if (indice > 0 && indice <= num_comandos_historial) {
+                ejecutar_comando_simple(historial[indice - 1]);
+            } else {
+                fprintf(stderr, "%s", ERROR_MESSAGE);
+            }
+        }
+
+        // En ejecutar_comando_simple:
+        if (entrada[0] == '!') {
+            ejecutar_comando_historial(entrada, historial, num_comandos_historial);
+            return;
+        }
+
+16. Manejo de Comandos con alias:
+
+    Descripción: Permite al usuario crear alias para comandos. Por ejemplo, alias ll='ls -l' permite usar ll en lugar de ls -l.
+
+    Implementación:
+
+        Debes modificar la función ejecutar_comando_simple para manejar alias.
+
+        Ejemplo de cómo podrías implementarlo:
+        c
+        Copy
+
+        char *alias[MAX_ALIAS][2];
+        int num_alias = 0;
+
+        void agregar_alias(char *nombre, char *comando) {
+            if (num_alias < MAX_ALIAS) {
+                alias[num_alias][0] = strdup(nombre);
+                alias[num_alias][1] = strdup(comando);
+                num_alias++;
+            }
+        }
+
+        void ejecutar_alias(char *nombre) {
+            for (int i = 0; i < num_alias; i++) {
+                if (strcmp(alias[i][0], nombre) == 0) {
+                    ejecutar_comando_simple(alias[i][1]);
+                    return;
+                }
+            }
+            fprintf(stderr, "%s", ERROR_MESSAGE);
+        }
+
+        // En ejecutar_comando_simple:
+        if (strcmp(args[0], "alias") == 0) {
+            if (args[1] == NULL || args[2] == NULL || args[3] != NULL) {
+                fprintf(stderr, "%s", ERROR_MESSAGE);
+            } else {
+                agregar_alias(args[1], args[2]);
+            }
+        } else {
+            for (int i = 0; i < num_alias; i++) {
+                if (strcmp(args[0], alias[i][0]) == 0) {
+                    ejecutar_alias(args[0]);
+                    return;
+                }
+            }
+        }
+
+Conclusión:
+
+Estas modificaciones adicionales te permitirán extender la funcionalidad de tu shell para soportar características más avanzadas. Cada una de ellas requiere un entendimiento profundo de cómo funcionan los procesos, las señales, y las redirecciones en sistemas Unix. Asegúrate de entender bien cómo funciona el código actual antes de intentar implementar estas extensiones. ¡Buena suerte en tu defensa!
+
